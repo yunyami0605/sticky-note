@@ -1,5 +1,7 @@
-import { useEffect, useRef, useCallback, useState } from 'react'
+import { useEffect, useRef, useCallback, useState, useLayoutEffect } from 'react'
+import { createPortal } from 'react-dom'
 import { useEditor, EditorContent } from '@tiptap/react'
+import Image from '@tiptap/extension-image'
 import StarterKit from '@tiptap/starter-kit'
 import TaskList from '@tiptap/extension-task-list'
 import TaskItem from '@tiptap/extension-task-item'
@@ -39,9 +41,12 @@ function CustomEmojiIcon({ id }: { id: string }): JSX.Element {
 export function NoteEditor({ note, onNoteChange }: Props): JSX.Element {
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const emojiButtonRef = useRef<HTMLButtonElement>(null)
+  const editorAreaRef = useRef<HTMLDivElement>(null)
   const { spellCheck, editorFontSize, editorTextColor, load: loadSettings, applyBroadcast } = useSettingsStore()
   const [zoomInput, setZoomInput] = useState<string | null>(null)
   const [showEmojiPicker, setShowEmojiPicker] = useState(false)
+  const [headerCtxMenu, setHeaderCtxMenu] = useState<{ x: number; y: number } | null>(null)
+  const headerCtxMenuRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     loadSettings()
@@ -49,6 +54,18 @@ export function NoteEditor({ note, onNoteChange }: Props): JSX.Element {
     const off = window.api.settings.onUpdated((s) => applyBroadcast(s))
     return off
   }, [])
+
+  // 헤더 컨텍스트 메뉴 외부 클릭 닫기
+  useEffect(() => {
+    if (!headerCtxMenu) return
+    const handler = (e: MouseEvent): void => {
+      if (headerCtxMenuRef.current && !headerCtxMenuRef.current.contains(e.target as Node)) {
+        setHeaderCtxMenu(null)
+      }
+    }
+    document.addEventListener('mousedown', handler)
+    return () => document.removeEventListener('mousedown', handler)
+  }, [headerCtxMenu])
 
   const persistUpdate = useCallback((payload: UpdateNotePayload): void => {
     // DB 저장 + 로컬 state 즉시 반영
@@ -80,6 +97,7 @@ export function NoteEditor({ note, onNoteChange }: Props): JSX.Element {
         onNavigate: (id) => { window.api.note.openWindow(id) },
       }),
       DragHandle,
+      Image.configure({ inline: false, allowBase64: true }),
     ],
     content: note.content ? JSON.parse(note.content) : '',
     onUpdate: ({ editor }) => {
@@ -125,6 +143,31 @@ export function NoteEditor({ note, onNoteChange }: Props): JSX.Element {
     return () => window.removeEventListener('keydown', handler)
   }, [note, persistUpdate, onNoteChange])
 
+  // 이미지 파일 드래그 앤 드롭 — ProseMirror가 drop을 stopPropagation하므로 capture 단계 등록
+  useEffect(() => {
+    const el = editorAreaRef.current
+    if (!el || !editor) return
+    const onDragOver = (e: DragEvent): void => {
+      if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.stopPropagation() }
+    }
+    const onDrop = async (e: DragEvent): Promise<void> => {
+      const file = e.dataTransfer?.files[0]
+      if (!file || !file.type.startsWith('image/')) return
+      e.preventDefault()
+      e.stopPropagation()
+      const filePath = (file as { path?: string }).path ?? ''
+      if (!filePath) return
+      const src = await window.api.image.add(filePath)
+      editor.chain().focus().setImage({ src }).run()
+    }
+    el.addEventListener('dragover', onDragOver, true)
+    el.addEventListener('drop', onDrop, true)
+    return () => {
+      el.removeEventListener('dragover', onDragOver, true)
+      el.removeEventListener('drop', onDrop, true)
+    }
+  }, [editor])
+
   const handleColorChange = (color: NoteColor): void => {
     // 즉시 로컬 state 반영 후 DB 저장
     onNoteChange({ ...note, color })
@@ -166,6 +209,7 @@ export function NoteEditor({ note, onNoteChange }: Props): JSX.Element {
       <div
         className="note-header flex items-center justify-between px-2 py-1.5 cursor-move"
         style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
+        onContextMenu={(e) => { e.preventDefault(); setHeaderCtxMenu({ x: e.clientX, y: e.clientY }) }}
       >
         <div
           className="flex items-center gap-1.5 group"
@@ -233,6 +277,7 @@ export function NoteEditor({ note, onNoteChange }: Props): JSX.Element {
 
       {/* editor area */}
       <div
+        ref={editorAreaRef}
         className="flex-1 overflow-y-auto pl-8 pr-3 py-2"
         style={{ fontSize: Math.round(editorFontSize * note.fontSize / 100), color: editorTextColor || undefined }}
       >
@@ -298,6 +343,71 @@ export function NoteEditor({ note, onNoteChange }: Props): JSX.Element {
             className="flex-1 h-0.5 accent-current"
           />
         </div>
+      </div>
+
+      {/* 헤더 우클릭 컨텍스트 메뉴 */}
+      {headerCtxMenu && createPortal(
+        <HeaderCtxMenu
+          x={headerCtxMenu.x}
+          y={headerCtxMenu.y}
+          isPinned={note.isPinned}
+          menuRef={headerCtxMenuRef}
+          onPin={() => { handlePinToggle(); setHeaderCtxMenu(null) }}
+          onClose={() => { handleClose(); setHeaderCtxMenu(null) }}
+        />,
+        document.body
+      )}
+    </div>
+  )
+}
+
+interface HeaderCtxMenuProps {
+  x: number
+  y: number
+  isPinned: boolean
+  menuRef: React.RefObject<HTMLDivElement>
+  onPin: () => void
+  onClose: () => void
+}
+
+function HeaderCtxMenu({ x, y, isPinned, menuRef, onPin, onClose }: HeaderCtxMenuProps): JSX.Element {
+  const [pos, setPos] = useState({ top: y, left: x })
+
+  useLayoutEffect(() => {
+    if (!menuRef.current) return
+    const { offsetHeight, offsetWidth } = menuRef.current
+    const top = y + offsetHeight > window.innerHeight - 8 ? y - offsetHeight : y
+    const left = x + offsetWidth > window.innerWidth - 8 ? x - offsetWidth : x
+    setPos({ top: Math.max(8, top), left: Math.max(8, left) })
+  }, [x, y, menuRef])
+
+  const menuBg = '#1e1e2e'
+  const menuBorder = 'rgba(255,255,255,0.09)'
+  const menuText = 'rgba(255,255,255,0.82)'
+  const menuHover = 'rgba(255,255,255,0.07)'
+
+  const item = (label: string, onClick: () => void): JSX.Element => (
+    <button
+      onMouseDown={(e) => { e.stopPropagation(); onClick() }}
+      className="flex items-center w-full px-3 py-1.5 text-left text-xs transition-colors rounded-md"
+      style={{ color: menuText }}
+      onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.backgroundColor = menuHover }}
+      onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.backgroundColor = 'transparent' }}
+    >
+      {label}
+    </button>
+  )
+
+  return (
+    <div
+      ref={menuRef}
+      className="fixed z-[9999] py-1.5 rounded-xl shadow-2xl"
+      style={{ left: pos.left, top: pos.top, minWidth: 150, backgroundColor: menuBg, border: `1px solid ${menuBorder}`, backdropFilter: 'blur(12px)' }}
+    >
+      <div className="px-1">
+        {item(isPinned ? '핀 해제' : '핀 고정', onPin)}
+        <div style={{ height: 1, margin: '3px 10px', backgroundColor: menuBorder }} />
+        {item('닫기', onClose)}
       </div>
     </div>
   )

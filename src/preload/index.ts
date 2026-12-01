@@ -5,11 +5,13 @@ import type {
   Folder, CreateFolderPayload, UpdateFolderPayload,
   Tag, CreateTagPayload, UpdateTagPayload,
   CustomEmoji, AddCustomEmojiPayload,
+  Template, CreateTemplatePayload,
 } from '../shared/types'
 
 const api = {
   note: {
     getAll: (): Promise<Note[]> => ipcRenderer.invoke(IPC.NOTE_GET_ALL),
+    getContent: (id: string): Promise<string | null> => ipcRenderer.invoke(IPC.NOTE_GET_CONTENT, id),
     create: (payload?: CreateNotePayload): Promise<Note> => ipcRenderer.invoke(IPC.NOTE_CREATE, payload),
     update: (id: string, payload: UpdateNotePayload): Promise<Note | null> => ipcRenderer.invoke(IPC.NOTE_UPDATE, id, payload),
     delete: (id: string): Promise<boolean> => ipcRenderer.invoke(IPC.NOTE_DELETE, id),
@@ -83,6 +85,16 @@ const api = {
     getAll: (): Promise<CustomEmoji[]> => ipcRenderer.invoke(IPC.CUSTOM_EMOJI_GET_ALL),
     add: (payload: AddCustomEmojiPayload): Promise<CustomEmoji> => ipcRenderer.invoke(IPC.CUSTOM_EMOJI_ADD, payload),
     delete: (id: string): Promise<boolean> => ipcRenderer.invoke(IPC.CUSTOM_EMOJI_DELETE, id),
+  },
+  image: {
+    add: (filePath: string): Promise<string> => ipcRenderer.invoke(IPC.IMAGE_ADD, filePath),
+    delete: (absolutePath: string): Promise<void> => ipcRenderer.invoke(IPC.IMAGE_DELETE, absolutePath),
+    openDialog: (): Promise<string | null> => ipcRenderer.invoke(IPC.IMAGE_OPEN_DIALOG),
+  },
+  template: {
+    getAll: (): Promise<Template[]> => ipcRenderer.invoke(IPC.TEMPLATE_GET_ALL),
+    create: (payload: CreateTemplatePayload): Promise<Template> => ipcRenderer.invoke(IPC.TEMPLATE_CREATE, payload),
+    delete: (id: string): Promise<boolean> => ipcRenderer.invoke(IPC.TEMPLATE_DELETE, id),
   },
 }
 

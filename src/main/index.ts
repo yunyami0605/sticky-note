@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, dialog, shell, session } from 'electron'
+import { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, dialog, shell, session, screen } from 'electron'
 import path from 'path'
 import fs from 'fs'
 import { is } from '@electron-toolkit/utils'
@@ -9,9 +9,11 @@ import {
   getAllTags, createTag, updateTag, deleteTag,
   getNoteTagIds, setNoteTag, removeNoteTag, markdownToTiptapJSON,
   getAllCustomEmojis, addCustomEmoji, deleteCustomEmoji,
+  getAllTemplates, createTemplate, deleteTemplate,
+  getNoteContent,
 } from './services/database'
 import { IPC } from '../shared/types'
-import type { CreateNotePayload, UpdateNotePayload, AppSettings, CreateFolderPayload, UpdateFolderPayload, CreateTagPayload, UpdateTagPayload, AddCustomEmojiPayload } from '../shared/types'
+import type { CreateNotePayload, UpdateNotePayload, AppSettings, CreateFolderPayload, UpdateFolderPayload, CreateTagPayload, UpdateTagPayload, AddCustomEmojiPayload, CreateTemplatePayload } from '../shared/types'
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -58,11 +60,22 @@ function createNoteWindow(noteId: string): BrowserWindow {
   const notes = getAllNotes()
   const note = notes.find((n) => n.id === noteId)
 
+  // 저장된 position이 현재 화면 밖이면 중앙으로 보정
+  let startX = note?.position.x
+  let startY = note?.position.y
+  if (startX !== undefined && startY !== undefined) {
+    const { width: workW, height: workH } = screen.getPrimaryDisplay().workAreaSize
+    if (startX < 0 || startX > workW - 100 || startY < 0 || startY > workH - 100) {
+      startX = undefined
+      startY = undefined
+    }
+  }
+
   const win = new BrowserWindow({
     width: note?.size.width ?? 280,
     height: note?.size.height ?? 320,
-    x: note?.position.x,
-    y: note?.position.y,
+    x: startX,
+    y: startY,
     minWidth: 200,
     minHeight: 200,
     frame: false,
@@ -85,14 +98,24 @@ function createNoteWindow(noteId: string): BrowserWindow {
   win.loadURL(url)
   noteWindows.set(noteId, win)
 
+  // 연속 이벤트를 500ms 디바운스로 묶어 DB 쓰기 횟수 절감
+  let moveTimer: ReturnType<typeof setTimeout> | null = null
+  let resizeTimer: ReturnType<typeof setTimeout> | null = null
+
   win.on('moved', () => {
-    const [x, y] = win.getPosition()
-    updateNote(noteId, { position: { x, y } })
+    if (moveTimer) clearTimeout(moveTimer)
+    moveTimer = setTimeout(() => {
+      const [x, y] = win.getPosition()
+      updateNote(noteId, { position: { x, y } })
+    }, 500)
   })
 
   win.on('resize', () => {
-    const [width, height] = win.getSize()
-    updateNote(noteId, { size: { width, height } })
+    if (resizeTimer) clearTimeout(resizeTimer)
+    resizeTimer = setTimeout(() => {
+      const [width, height] = win.getSize()
+      updateNote(noteId, { size: { width, height } })
+    }, 500)
   })
 
   win.on('closed', () => {
@@ -130,6 +153,8 @@ function handleCreateNote(): void {
 
 function registerIpcHandlers(): void {
   ipcMain.handle(IPC.NOTE_GET_ALL, () => getAllNotes())
+
+  ipcMain.handle(IPC.NOTE_GET_CONTENT, (_e, id: string) => getNoteContent(id))
 
   ipcMain.handle(IPC.NOTE_CREATE, (_e, payload: CreateNotePayload) => {
     const note = createNote(payload ?? {})
@@ -178,12 +203,13 @@ function registerIpcHandlers(): void {
     const notes = getAllNotes()
     const src = notes.find((n) => n.id === noteId)
     if (!src) return null
+    const srcContent = getNoteContent(noteId) ?? ''
     const note = createNote({
       color: src.color,
       position: { x: (src.position.x ?? 100) + 24, y: (src.position.y ?? 100) + 24 },
     })
     const updated = updateNote(note.id, {
-      content: src.content,
+      content: srcContent,
       fontSize: src.fontSize,
       opacity: src.opacity,
       size: src.size,
@@ -225,7 +251,8 @@ function registerIpcHandlers(): void {
     const note = notes.find((n) => n.id === noteId)
     if (!note) return { success: false, error: '메모를 찾을 수 없습니다.' }
 
-    const title = getNoteTitle(note.content)
+    const content = getNoteContent(noteId) ?? ''
+    const title = note.title || getNoteTitle(content)
     const safeName = title.replace(/[/\\?%*:|"<>]/g, '_')
 
     const { filePath } = await dialog.showSaveDialog({
@@ -235,7 +262,7 @@ function registerIpcHandlers(): void {
     })
     if (!filePath) return { success: false }
 
-    fs.writeFileSync(filePath, noteToPlainText(note.content), 'utf-8')
+    fs.writeFileSync(filePath, noteToPlainText(content), 'utf-8')
     shell.showItemInFolder(filePath)
     return { success: true, filePath }
   })
@@ -250,10 +277,11 @@ function registerIpcHandlers(): void {
 
     const notes = getAllNotes()
     for (const note of notes) {
-      const title = getNoteTitle(note.content)
+      const content = getNoteContent(note.id) ?? ''
+      const title = note.title || getNoteTitle(content)
       const safeName = title.replace(/[/\\?%*:|"<>]/g, '_') || note.id.slice(0, 8)
       const filePath = path.join(filePaths[0], `${safeName}.txt`)
-      fs.writeFileSync(filePath, noteToPlainText(note.content), 'utf-8')
+      fs.writeFileSync(filePath, noteToPlainText(content), 'utf-8')
     }
     shell.openPath(filePaths[0])
     return { success: true, count: notes.length }
@@ -318,7 +346,8 @@ function registerIpcHandlers(): void {
     const note = notes.find((n) => n.id === noteId)
     if (!note) return { success: false, error: '메모를 찾을 수 없습니다.' }
 
-    const title = getNoteTitle(note.content)
+    const content = getNoteContent(noteId) ?? ''
+    const title = note.title || getNoteTitle(content)
     const safeName = title.replace(/[/\\?%*:|"<>]/g, '_')
 
     const { filePath } = await dialog.showSaveDialog({
@@ -328,7 +357,7 @@ function registerIpcHandlers(): void {
     })
     if (!filePath) return { success: false }
 
-    fs.writeFileSync(filePath, noteToMarkdown(note.content), 'utf-8')
+    fs.writeFileSync(filePath, noteToMarkdown(content), 'utf-8')
     shell.showItemInFolder(filePath)
     return { success: true, filePath }
   })
@@ -372,6 +401,36 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC.CUSTOM_EMOJI_ADD, (_e, payload: AddCustomEmojiPayload) => addCustomEmoji(payload))
 
   ipcMain.handle(IPC.CUSTOM_EMOJI_DELETE, (_e, id: string) => deleteCustomEmoji(id))
+
+  // ── 이미지 ──────────────────────────────────────────────────
+  ipcMain.handle(IPC.IMAGE_ADD, (_e, filePath: string) => {
+    const data = fs.readFileSync(filePath)
+    const ext = path.extname(filePath).toLowerCase().slice(1)
+    const mimeMap: Record<string, string> = {
+      png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg',
+      gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
+    }
+    const mime = mimeMap[ext] ?? 'image/png'
+    return `data:${mime};base64,${data.toString('base64')}`
+  })
+
+  ipcMain.handle(IPC.IMAGE_DELETE, (_e, absolutePath: string) => deleteNoteImage(absolutePath))
+
+  ipcMain.handle(IPC.IMAGE_OPEN_DIALOG, async () => {
+    const { filePaths } = await dialog.showOpenDialog({
+      title: '이미지 선택',
+      filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'] }],
+      properties: ['openFile'],
+    })
+    return filePaths[0] ?? null
+  })
+
+  // ── 템플릿 ──────────────────────────────────────────────────
+  ipcMain.handle(IPC.TEMPLATE_GET_ALL, () => getAllTemplates())
+
+  ipcMain.handle(IPC.TEMPLATE_CREATE, (_e, payload: CreateTemplatePayload) => createTemplate(payload))
+
+  ipcMain.handle(IPC.TEMPLATE_DELETE, (_e, id: string) => deleteTemplate(id))
 }
 
 app.whenReady().then(() => {

@@ -17,6 +17,8 @@ export interface NoteSize {
 export interface Note {
   id: string
   content: string
+  title: string
+  preview: string
   color: NoteColor
   opacity: number
   position: NotePosition
@@ -127,6 +129,18 @@ export interface AddCustomEmojiPayload {
   filePath: string  // source file path (from renderer file input)
 }
 
+export interface Template {
+  id: string
+  name: string
+  content: string
+  createdAt: string
+}
+
+export interface CreateTemplatePayload {
+  name: string
+  content: string
+}
+
 // IPC channel names — single source of truth
 export const IPC = {
   NOTE_GET_ALL:          'note:getAll',
@@ -166,4 +180,11 @@ export const IPC = {
   CUSTOM_EMOJI_GET_ALL:  'customEmoji:getAll',
   CUSTOM_EMOJI_ADD:      'customEmoji:add',
   CUSTOM_EMOJI_DELETE:   'customEmoji:delete',
+  NOTE_GET_CONTENT:      'note:getContent',
+  IMAGE_ADD:             'image:add',
+  IMAGE_DELETE:          'image:delete',
+  IMAGE_OPEN_DIALOG:     'image:openDialog',
+  TEMPLATE_GET_ALL:      'template:getAll',
+  TEMPLATE_CREATE:       'template:create',
+  TEMPLATE_DELETE:       'template:delete',
 } as const

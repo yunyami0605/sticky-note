@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useState, useMemo, useRef, useCallback } from 'react'
+import { createPortal } from 'react-dom'
 import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import TaskList from '@tiptap/extension-task-list'
@@ -10,6 +11,8 @@ import { Highlight } from '@tiptap/extension-highlight'
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
 import { Details, DetailsContent, DetailsSummary } from '@tiptap/extension-details'
 import { common, createLowlight } from 'lowlight'
+import Image from '@tiptap/extension-image'
+import { useTemplateStore } from '../../store/templateStore'
 import { useNoteStore } from '../../store/noteStore'
 import { useSettingsStore } from '../../store/settingsStore'
 import { useFolderStore } from '../../store/folderStore'
@@ -29,10 +32,11 @@ const lowlight = createLowlight(common)
 
 // ── 인라인 에디터 ──────────────────────────────────────────────
 function InlineEditor({ isDark }: { isDark: boolean }): JSX.Element | null {
-  const { notes, selectedId, updateNote, setSelectedId } = useNoteStore()
+  const { notes, selectedId, updateNote, setSelectedId, loadNoteContent } = useNoteStore()
   const { spellCheck, editorFontSize, editorTextColor } = useSettingsStore()
   const note = notes.find((n) => n.id === selectedId) ?? null
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const editorAreaRef = useRef<HTMLDivElement>(null)
 
   const editor = useEditor({
     extensions: [
@@ -57,6 +61,7 @@ function InlineEditor({ isDark }: { isDark: boolean }): JSX.Element | null {
         onNavigate: (id) => { setSelectedId(id) },
       }),
       DragHandle,
+      Image.configure({ inline: false, allowBase64: true }),
     ],
     content: note?.content ? JSON.parse(note.content) : '',
     onUpdate: ({ editor }) => {
@@ -69,6 +74,10 @@ function InlineEditor({ isDark }: { isDark: boolean }): JSX.Element | null {
   })
 
   useEffect(() => {
+    if (selectedId) loadNoteContent(selectedId)
+  }, [selectedId])
+
+  useEffect(() => {
     if (!editor || !note) return
     const incoming = note.content ? JSON.parse(note.content) : ''
     if (JSON.stringify(incoming) !== JSON.stringify(editor.getJSON())) {
@@ -76,6 +85,31 @@ function InlineEditor({ isDark }: { isDark: boolean }): JSX.Element | null {
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, note?.content])
+
+  // 이미지 파일 드래그 앤 드롭 — ProseMirror가 drop을 stopPropagation하므로 capture 단계 등록
+  useEffect(() => {
+    const el = editorAreaRef.current
+    if (!el || !editor) return
+    const onDragOver = (e: DragEvent): void => {
+      if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.stopPropagation() }
+    }
+    const onDrop = async (e: DragEvent): Promise<void> => {
+      const file = e.dataTransfer?.files[0]
+      if (!file || !file.type.startsWith('image/')) return
+      e.preventDefault()
+      e.stopPropagation()
+      const filePath = (file as { path?: string }).path ?? ''
+      if (!filePath) return
+      const src = await window.api.image.add(filePath)
+      editor.chain().focus().setImage({ src }).run()
+    }
+    el.addEventListener('dragover', onDragOver, true)
+    el.addEventListener('drop', onDrop, true)
+    return () => {
+      el.removeEventListener('dragover', onDragOver, true)
+      el.removeEventListener('drop', onDrop, true)
+    }
+  }, [editor])
 
   if (!note) {
     return (
@@ -93,6 +127,7 @@ function InlineEditor({ isDark }: { isDark: boolean }): JSX.Element | null {
     <div className="flex flex-col flex-1 min-w-0 h-full">
       <div className="h-7 flex-shrink-0" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties} />
       <div
+        ref={editorAreaRef}
         className={`${isDark ? 'dark-editor' : ''} flex-1 overflow-y-auto pl-10 pr-6 py-4`}
         style={{ color: editorTextColor || 'var(--app-text)', fontSize: editorFontSize }}
       >
@@ -776,16 +811,19 @@ function SidebarTree({
     const q = searchQuery.trim().toLowerCase()
     if (q) {
       ns = ns.filter((n) => {
-        try {
-          const parsed = JSON.parse(n.content)
-          const texts: string[] = []
-          const walk = (node: { text?: string; content?: unknown[] }): void => {
-            if (node.text) texts.push(node.text)
-            node.content?.forEach((c) => walk(c as typeof node))
-          }
-          parsed.content?.forEach((nd: unknown) => walk(nd as { text?: string; content?: unknown[] }))
-          return texts.join(' ').toLowerCase().includes(q)
-        } catch { return n.content.toLowerCase().includes(q) }
+        if (n.content) {
+          try {
+            const parsed = JSON.parse(n.content)
+            const texts: string[] = []
+            const walk = (node: { text?: string; content?: unknown[] }): void => {
+              if (node.text) texts.push(node.text)
+              node.content?.forEach((c) => walk(c as typeof node))
+            }
+            parsed.content?.forEach((nd: unknown) => walk(nd as { text?: string; content?: unknown[] }))
+            return texts.join(' ').toLowerCase().includes(q)
+          } catch { return n.content.toLowerCase().includes(q) }
+        }
+        return `${n.title} ${n.preview}`.toLowerCase().includes(q)
       })
     }
     return ns
@@ -1038,9 +1076,10 @@ function SidebarTree({
 
 // ── 메인 패널 ─────────────────────────────────────────────────
 export function MainPanel(): JSX.Element {
-  const { notes, isLoading, loadNotes, createNote, deleteNote, duplicateNote, openNoteWindow, selectedId, setSelectedId, _addNote, _removeNote, setWindowOpen, _syncNote } = useNoteStore()
+  const { notes, isLoading, loadNotes, createNote, updateNote: updateNoteStore, deleteNote, duplicateNote, openNoteWindow, selectedId, setSelectedId, _addNote, _removeNote, setWindowOpen, _syncNote } = useNoteStore()
   const { themeMode, themeColor, loaded, load: loadSettings, shortcuts, update: updateSettings } = useSettingsStore()
   const { load: loadCustomEmojis } = useCustomEmojiStore()
+  const { templates, load: loadTemplates, remove: removeTemplate } = useTemplateStore()
   const isDark = themeMode === 'dark'
 
   const [searchQuery, setSearchQuery] = useState('')
@@ -1048,19 +1087,36 @@ export function MainPanel(): JSX.Element {
   const [showSettings, setShowSettings] = useState(false)
   const [showSidebar, setShowSidebar] = useState(true)
   const [addFolderTrigger, setAddFolderTrigger] = useState(false)
+  const [showTemplateMenu, setShowTemplateMenu] = useState(false)
+  const templateBtnRef = useRef<HTMLButtonElement>(null)
+  const templateMenuRef = useRef<HTMLDivElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     loadSettings()
     loadNotes()
     loadCustomEmojis()
+    loadTemplates()
     const offCreated = window.api.note.onCreated(_addNote)
     const offDeleted = window.api.note.onDeleted(_removeNote)
     const offUpdated = window.api.note.onUpdated(_syncNote)
     const offWinOpened = window.api.note.onWindowOpened((id) => setWindowOpen(id, true))
     const offWinClosed = window.api.note.onWindowClosed((id) => setWindowOpen(id, false))
     return () => { offCreated(); offDeleted(); offUpdated(); offWinOpened(); offWinClosed() }
-  }, [loadNotes, _addNote, _removeNote, loadSettings, setWindowOpen, loadCustomEmojis])
+  }, [loadNotes, _addNote, _removeNote, loadSettings, setWindowOpen, loadCustomEmojis, loadTemplates])
+
+  // 템플릿 메뉴 외부 클릭 닫기
+  useEffect(() => {
+    if (!showTemplateMenu) return
+    const handler = (e: MouseEvent): void => {
+      if (
+        templateMenuRef.current && !templateMenuRef.current.contains(e.target as Node) &&
+        templateBtnRef.current && !templateBtnRef.current.contains(e.target as Node)
+      ) setShowTemplateMenu(false)
+    }
+    document.addEventListener('mousedown', handler)
+    return () => document.removeEventListener('mousedown', handler)
+  }, [showTemplateMenu])
 
   useEffect(() => {
     const matchShortcut = (e: KeyboardEvent, sc: typeof shortcuts.newNote): boolean =>
@@ -1188,7 +1244,78 @@ export function MainPanel(): JSX.Element {
                   {icon}
                 </button>
               ))}
+              {/* 템플릿 버튼 */}
+              <button
+                ref={templateBtnRef}
+                onMouseDown={(e) => { e.preventDefault(); setShowTemplateMenu((v) => !v) }}
+                title="템플릿"
+                className="w-7 h-7 flex items-center justify-center rounded-md transition-colors"
+                style={{ color: showTemplateMenu ? 'var(--app-text)' : 'var(--app-text-muted)' }}
+                onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.backgroundColor = 'var(--app-hover)' }}
+                onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.backgroundColor = '' }}
+              >
+                <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+                  <rect x="1.5" y="2" width="11" height="10" rx="1.5" stroke="currentColor" strokeWidth="1.3"/>
+                  <path d="M4 5h6M4 7.5h6M4 10h3.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/>
+                </svg>
+              </button>
             </div>
+            {/* 템플릿 팝업 — Portal */}
+            {showTemplateMenu && createPortal(
+              (() => {
+                const btnRect = templateBtnRef.current?.getBoundingClientRect()
+                const top = btnRect ? btnRect.bottom + 4 : 100
+                const right = btnRect ? window.innerWidth - btnRect.right : 8
+                const menuBg = isDark ? '#1e1e2e' : '#ffffff'
+                const menuBorder = isDark ? 'rgba(255,255,255,0.09)' : 'rgba(0,0,0,0.08)'
+                const menuText = isDark ? 'rgba(255,255,255,0.82)' : 'rgba(0,0,0,0.78)'
+                const menuHover = isDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.045)'
+                return (
+                  <div
+                    ref={templateMenuRef}
+                    className="fixed z-[9999] py-1.5 rounded-xl shadow-2xl"
+                    style={{ top, right, minWidth: 180, maxWidth: 240, backgroundColor: menuBg, border: `1px solid ${menuBorder}`, backdropFilter: 'blur(12px)' }}
+                  >
+                    <div className="px-3 py-1 text-[10px] font-semibold" style={{ color: isDark ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.3)' }}>
+                      템플릿으로 새 메모
+                    </div>
+                    {templates.length === 0 ? (
+                      <div className="px-3 py-2 text-[11px]" style={{ color: isDark ? 'rgba(255,255,255,0.3)' : 'rgba(0,0,0,0.3)' }}>
+                        저장된 템플릿 없음
+                      </div>
+                    ) : (
+                      templates.map((tmpl) => (
+                        <div
+                          key={tmpl.id}
+                          className="flex items-center gap-1 px-2 py-1 mx-1 rounded-md transition-colors group"
+                          style={{ color: menuText }}
+                          onMouseEnter={(e) => { (e.currentTarget as HTMLDivElement).style.backgroundColor = menuHover }}
+                          onMouseLeave={(e) => { (e.currentTarget as HTMLDivElement).style.backgroundColor = 'transparent' }}
+                        >
+                          <button
+                            className="flex-1 text-left text-xs truncate"
+                            onMouseDown={async () => {
+                              const note = await createNote({})
+                              await updateNoteStore(note.id, { content: tmpl.content })
+                              setShowTemplateMenu(false)
+                            }}
+                          >
+                            {tmpl.name}
+                          </button>
+                          <button
+                            className="opacity-0 group-hover:opacity-60 hover:!opacity-100 text-[11px] flex-shrink-0 px-1"
+                            style={{ color: '#f87171' }}
+                            onMouseDown={(e) => { e.stopPropagation(); removeTemplate(tmpl.id) }}
+                            title="삭제"
+                          >×</button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )
+              })(),
+              document.body
+            )}
             </div>
           </div>
 

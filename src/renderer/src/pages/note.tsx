@@ -12,13 +12,18 @@ function NoteApp(): JSX.Element | null {
     const id = params.get('id')
     if (!id) return
 
-    window.api.note.getAll().then((notes) => {
+    window.api.note.getAll().then(async (notes) => {
       const found = notes.find((n) => n.id === id)
-      if (found) setNote(found)
+      if (!found) return
+      const content = await window.api.note.getContent(id)
+      setNote({ ...found, content: content ?? '' })
     })
 
     const unsub = window.api.note.onUpdated((updated) => {
-      if (updated.id === id) setNote(updated)
+      if (updated.id === id) {
+        // preserve loaded content — broadcast omits content to avoid re-sending base64
+        setNote((prev) => prev ? { ...updated, content: prev.content } : updated)
+      }
     })
     return unsub
   }, [])

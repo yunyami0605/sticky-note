@@ -372,6 +372,14 @@
   background: rgba(99,102,241,0.25);
 }
 
+/* 이미지 */
+.tiptap img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+  margin: 0.4rem 0;
+}
+
 /* lowlight 코드 하이라이트 */
 .hljs-comment, .hljs-quote { color: #8b949e; font-style: italic; }
 .hljs-keyword, .hljs-selector-tag { color: #ff7b72; }

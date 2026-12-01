@@ -103,6 +103,18 @@ export const SLASH_COMMANDS: CommandItem[] = [
     command: ({ editor, range }) =>
       editor.chain().focus().deleteRange(range).setHorizontalRule().run(),
   },
+  {
+    title: '이미지',
+    description: '🖼 이미지 삽입',
+    icon: '🖼',
+    command: async ({ editor, range }) => {
+      editor.chain().focus().deleteRange(range).run()
+      const filePath = await window.api.image.openDialog()
+      if (!filePath) return
+      const src = await window.api.image.add(filePath)
+      editor.chain().focus().setImage({ src }).run()
+    },
+  },
 ]
 
 export interface SlashCommandMenuHandle {

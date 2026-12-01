@@ -8,6 +8,7 @@ interface NoteStore {
   openWindowIds: Set<string>
   setSelectedId: (id: string | null) => void
   loadNotes: () => Promise<void>
+  loadNoteContent: (id: string) => Promise<void>
   createNote: (payload?: CreateNotePayload) => Promise<Note>
   updateNote: (id: string, payload: UpdateNotePayload) => Promise<void>
   deleteNote: (id: string) => Promise<void>
@@ -46,6 +47,14 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
     set({ notes, isLoading: false, selectedId: notes[0]?.id ?? null, openWindowIds: new Set(openIds) })
   },
 
+  loadNoteContent: async (id) => {
+    const existing = get().notes.find((n) => n.id === id)
+    if (!existing || existing.content) return
+    const content = await window.api.note.getContent(id)
+    if (content === null) return
+    set((s) => ({ notes: s.notes.map((n) => (n.id === id ? { ...n, content } : n)) }))
+  },
+
   createNote: async (payload) => {
     const note = await window.api.note.create(payload)
     set((s) => ({ notes: [note, ...s.notes], selectedId: note.id }))
@@ -60,8 +69,9 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
     }))
     const updated = await window.api.note.update(id, payload)
     if (!updated) return
+    // preserve loaded content — server returns content:'' to avoid sending base64 over IPC
     set((s) => ({
-      notes: s.notes.map((n) => (n.id === id ? updated : n)),
+      notes: s.notes.map((n) => (n.id === id ? { ...updated, content: n.content } : n)),
     }))
   },
 
@@ -114,5 +124,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
   },
 
   _syncNote: (note) =>
-    set((s) => ({ notes: s.notes.map((n) => (n.id === note.id ? note : n)) })),
+    set((s) => ({
+      notes: s.notes.map((n) => (n.id === note.id ? { ...note, content: n.content } : n)),
+    })),
 }))

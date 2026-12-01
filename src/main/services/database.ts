@@ -9,6 +9,7 @@ import type {
   Folder, CreateFolderPayload, UpdateFolderPayload,
   Tag, CreateTagPayload, UpdateTagPayload,
   CustomEmoji, AddCustomEmojiPayload,
+  Template, CreateTemplatePayload,
 } from '../../shared/types'
 
 function defaultShortcuts(platform: string): ShortcutSettings {
@@ -64,6 +65,16 @@ export function initDatabase(): void {
     db.exec(`ALTER TABLE notes ADD COLUMN zoom_level INTEGER NOT NULL DEFAULT 100`)
     db.exec(`UPDATE notes SET zoom_level = CASE WHEN font_size = 'sm' THEN 85 WHEN font_size = 'lg' THEN 115 ELSE 100 END`)
   }
+  if (!noteColumns.includes('title')) {
+    db.exec(`ALTER TABLE notes ADD COLUMN title TEXT NOT NULL DEFAULT ''`)
+    db.exec(`ALTER TABLE notes ADD COLUMN preview TEXT NOT NULL DEFAULT ''`)
+    const rows = db.prepare('SELECT id, content FROM notes').all() as { id: string; content: string }[]
+    const stmt = db.prepare('UPDATE notes SET title = ?, preview = ? WHERE id = ?')
+    for (const row of rows) {
+      const { title, preview } = computeTitleAndPreview(row.content)
+      stmt.run(title, preview, row.id)
+    }
+  }
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS settings (
@@ -109,6 +120,15 @@ export function initDatabase(): void {
       created_at TEXT NOT NULL
     )
   `)
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS templates (
+      id         TEXT PRIMARY KEY,
+      name       TEXT NOT NULL,
+      content    TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    )
+  `)
 }
 
 // ── Notes ─────────────────────────────────────────────────────
@@ -116,7 +136,9 @@ export function initDatabase(): void {
 function rowToNote(row: Record<string, unknown>): Note {
   return {
     id: row.id as string,
-    content: row.content as string,
+    content: (row.content as string | undefined) ?? '',
+    title: (row.title as string | undefined) ?? '',
+    preview: (row.preview as string | undefined) ?? '',
     color: row.color as Note['color'],
     opacity: row.opacity as number,
     position: { x: row.pos_x as number, y: row.pos_y as number },
@@ -132,8 +154,15 @@ function rowToNote(row: Record<string, unknown>): Note {
 }
 
 export function getAllNotes(): Note[] {
-  const rows = db.prepare('SELECT * FROM notes ORDER BY created_at DESC').all()
+  const rows = db.prepare(
+    'SELECT id, color, opacity, pos_x, pos_y, width, height, is_pinned, font_size, zoom_level, folder_id, icon, sort_order, title, preview, created_at, updated_at FROM notes ORDER BY created_at DESC'
+  ).all()
   return (rows as Record<string, unknown>[]).map(rowToNote)
+}
+
+export function getNoteContent(id: string): string | null {
+  const row = db.prepare('SELECT content FROM notes WHERE id = ?').get(id) as { content: string } | undefined
+  return row?.content ?? null
 }
 
 export function createNote(payload: CreateNotePayload): Note {
@@ -142,6 +171,8 @@ export function createNote(payload: CreateNotePayload): Note {
   const note: Note = {
     id: uuidv4(),
     content: '',
+    title: '',
+    preview: '',
     color: payload.color ?? DEFAULT_COLOR,
     opacity: 1.0,
     position: payload.position ?? { x: 120, y: 120 },
@@ -156,11 +187,13 @@ export function createNote(payload: CreateNotePayload): Note {
   }
 
   db.prepare(`
-    INSERT INTO notes (id, content, color, opacity, pos_x, pos_y, width, height, is_pinned, font_size, zoom_level, folder_id, icon, sort_order, created_at, updated_at)
-    VALUES (@id, @content, @color, @opacity, @posX, @posY, @width, @height, @isPinned, @fontSize, @zoomLevel, @folderId, @icon, @sortOrder, @createdAt, @updatedAt)
+    INSERT INTO notes (id, content, title, preview, color, opacity, pos_x, pos_y, width, height, is_pinned, font_size, zoom_level, folder_id, icon, sort_order, created_at, updated_at)
+    VALUES (@id, @content, @title, @preview, @color, @opacity, @posX, @posY, @width, @height, @isPinned, @fontSize, @zoomLevel, @folderId, @icon, @sortOrder, @createdAt, @updatedAt)
   `).run({
     id: note.id,
     content: note.content,
+    title: '',
+    preview: '',
     color: note.color,
     opacity: note.opacity,
     posX: note.position.x,
@@ -185,11 +218,16 @@ export function updateNote(id: string, payload: UpdateNotePayload): Note | null 
   if (!existing) return null
 
   const updatedAt = new Date().toISOString()
-  const merged = { ...rowToNote(existing), ...payload, updatedAt }
+  const newContent = payload.content ?? (existing.content as string)
+  const { title, preview } = payload.content !== undefined
+    ? computeTitleAndPreview(payload.content)
+    : { title: existing.title as string ?? '', preview: existing.preview as string ?? '' }
 
   db.prepare(`
     UPDATE notes SET
       content    = @content,
+      title      = @title,
+      preview    = @preview,
       color      = @color,
       opacity    = @opacity,
       pos_x      = @posX,
@@ -205,7 +243,9 @@ export function updateNote(id: string, payload: UpdateNotePayload): Note | null 
     WHERE id = @id
   `).run({
     id,
-    content: payload.content ?? (existing.content as string),
+    content: newContent,
+    title,
+    preview,
     color: payload.color ?? (existing.color as string),
     opacity: payload.opacity ?? (existing.opacity as number),
     posX: payload.position?.x ?? (existing.pos_x as number),
@@ -220,7 +260,7 @@ export function updateNote(id: string, payload: UpdateNotePayload): Note | null 
     updatedAt,
   })
 
-  return merged
+  return { ...rowToNote(existing), ...payload, title, preview, content: '', updatedAt }
 }
 
 export function deleteNote(id: string): boolean {
@@ -397,6 +437,30 @@ export function updateSettings(partial: Partial<AppSettings>): AppSettings {
 // ── TXT / Markdown export helpers ────────────────────────────
 
 type TipNode = { type?: string; text?: string; content?: TipNode[]; attrs?: Record<string, unknown> }
+
+function computeTitleAndPreview(content: string): { title: string; preview: string } {
+  if (!content) return { title: '', preview: '' }
+  try {
+    const doc = JSON.parse(content) as TipNode
+    const lines: string[] = []
+    doc.content?.forEach((block) => {
+      const parts: string[] = []
+      const walk = (n: TipNode): void => {
+        if (n.text) parts.push(n.text)
+        n.content?.forEach(walk)
+      }
+      walk(block)
+      const line = parts.join('').trim()
+      if (line) lines.push(line)
+    })
+    return {
+      title: (lines[0] ?? '').slice(0, 60),
+      preview: lines.slice(1).join(' ').trim().slice(0, 80),
+    }
+  } catch {
+    return { title: content.slice(0, 60), preview: '' }
+  }
+}
 
 function nodeToText(node: TipNode, listIndex?: number): string {
   if (node.type === 'text') return node.text ?? ''
@@ -653,6 +717,41 @@ export function deleteCustomEmoji(id: string): boolean {
   if (fs.existsSync(filePath)) fs.unlinkSync(filePath)
   db.prepare('DELETE FROM custom_emojis WHERE id = ?').run(id)
   return true
+}
+
+// ── Note Images ───────────────────────────────────────────────
+
+export function addNoteImage(filePath: string): string {
+  const imgDir = path.join(app.getPath('userData'), 'note-images')
+  if (!fs.existsSync(imgDir)) fs.mkdirSync(imgDir, { recursive: true })
+  const ext = path.extname(filePath)
+  const filename = `${uuidv4()}${ext}`
+  const dest = path.join(imgDir, filename)
+  fs.copyFileSync(filePath, dest)
+  return dest
+}
+
+export function deleteNoteImage(absolutePath: string): void {
+  if (fs.existsSync(absolutePath)) fs.unlinkSync(absolutePath)
+}
+
+// ── Templates ─────────────────────────────────────────────────
+
+export function getAllTemplates(): Template[] {
+  const rows = db.prepare('SELECT * FROM templates ORDER BY created_at ASC').all() as Record<string, string>[]
+  return rows.map((r) => ({ id: r.id, name: r.name, content: r.content, createdAt: r.created_at }))
+}
+
+export function createTemplate(payload: CreateTemplatePayload): Template {
+  const now = new Date().toISOString()
+  const id = uuidv4()
+  db.prepare('INSERT INTO templates (id, name, content, created_at) VALUES (?, ?, ?, ?)').run(id, payload.name, payload.content, now)
+  return { id, name: payload.name, content: payload.content, createdAt: now }
+}
+
+export function deleteTemplate(id: string): boolean {
+  const result = db.prepare('DELETE FROM templates WHERE id = ?').run(id)
+  return result.changes > 0
 }
 
 export function getNoteTitle(content: string): string {

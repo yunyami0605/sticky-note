@@ -5,6 +5,7 @@ import { useNoteStore } from '../../store/noteStore'
 import { useTagStore } from '../../store/tagStore'
 import { useFolderStore } from '../../store/folderStore'
 import { useCustomEmojiStore } from '../../store/customEmojiStore'
+import { useTemplateStore } from '../../store/templateStore'
 
 const COLOR_ACCENT: Record<Note['color'], string> = {
   yellow: 'bg-amber-400',
@@ -126,20 +127,25 @@ interface ContextMenuProps {
   x: number
   y: number
   noteId: string
+  noteContent: string
   currentFolderId: string | null
   isWindowOpen: boolean
   isDark: boolean
   onClose: () => void
 }
 
-function ContextMenu({ x, y, noteId, currentFolderId, isWindowOpen, isDark, onClose }: ContextMenuProps): JSX.Element {
+function ContextMenu({ x, y, noteId, noteContent, currentFolderId, isWindowOpen, isDark, onClose }: ContextMenuProps): JSX.Element {
   const { deleteNote, duplicateNote, toggleNoteWindow, updateNote } = useNoteStore()
   const { folders } = useFolderStore()
+  const { create: createTemplate } = useTemplateStore()
   const ref = useRef<HTMLDivElement>(null)
   const moveRowRef = useRef<HTMLButtonElement>(null)
   const subMenuRef = useRef<HTMLDivElement>(null)
+  const templateInputRef = useRef<HTMLInputElement>(null)
   const [pos, setPos] = useState({ top: y, left: x })
   const [subPos, setSubPos] = useState<{ top: number; left: number } | null>(null)
+  const [savingTemplate, setSavingTemplate] = useState(false)
+  const [templateName, setTemplateName] = useState('')
 
   useEffect(() => {
     const handler = (e: MouseEvent): void => {
@@ -240,6 +246,46 @@ function ContextMenu({ x, y, noteId, currentFolderId, isWindowOpen, isDark, onCl
           {item('노트 팝업', async () => { await toggleNoteWindow(noteId); onClose() }, undefined, isWindowOpen)}
           {sep()}
           {item('메모 복제', async () => { await duplicateNote(noteId); onClose() })}
+          {savingTemplate ? (
+            <div className="px-2 py-1.5" onMouseEnter={() => setSubPos(null)}>
+              <input
+                ref={templateInputRef}
+                autoFocus
+                className="w-full px-2 py-1 text-xs rounded outline-none"
+                style={{ backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.07)', color: menuText, border: `1px solid ${menuBorder}` }}
+                placeholder="템플릿 이름..."
+                value={templateName}
+                onChange={(e) => setTemplateName(e.target.value)}
+                onKeyDown={async (e) => {
+                  if (e.key === 'Enter') {
+                    const name = templateName.trim()
+                    if (name) await createTemplate({ name, content: noteContent })
+                    onClose()
+                  }
+                  if (e.key === 'Escape') { setSavingTemplate(false); setTemplateName('') }
+                }}
+              />
+              <div className="flex gap-1 mt-1">
+                <button
+                  className="flex-1 text-[10px] py-0.5 rounded"
+                  style={{ backgroundColor: isDark ? 'rgba(255,255,255,0.15)' : 'rgba(0,0,0,0.1)', color: menuText }}
+                  onMouseDown={async (e) => {
+                    e.stopPropagation()
+                    const name = templateName.trim()
+                    if (name) await createTemplate({ name, content: noteContent })
+                    onClose()
+                  }}
+                >저장</button>
+                <button
+                  className="text-[10px] py-0.5 px-2 rounded"
+                  style={{ color: menuText, opacity: 0.6 }}
+                  onMouseDown={(e) => { e.stopPropagation(); setSavingTemplate(false); setTemplateName('') }}
+                >취소</button>
+              </div>
+            </div>
+          ) : (
+            item('템플릿으로 저장', () => { setSavingTemplate(true) })
+          )}
 
           {/* 폴더로 이동 — 호버 시 사이드 서브메뉴 */}
           <button
@@ -306,8 +352,8 @@ export function NoteCard({ note, isDark = true, indent = false, selectionMode = 
     .map((id) => tags.find((t) => t.id === id))
     .filter(Boolean) as typeof tags
 
-  const title = getTitle(note.content)
-  const preview = searchQuery ? getSearchSnippet(note.content, searchQuery) : getPreview(note.content)
+  const title = note.title || (note.content ? getTitle(note.content) : '새 메모')
+  const preview = searchQuery ? getSearchSnippet(note.content, searchQuery) : (note.preview || getPreview(note.content))
 
   const handleContextMenu = (e: React.MouseEvent): void => {
     if (selectionMode) return
@@ -438,6 +484,7 @@ export function NoteCard({ note, isDark = true, indent = false, selectionMode = 
           x={ctxMenu.x}
           y={ctxMenu.y}
           noteId={note.id}
+          noteContent={note.content}
           currentFolderId={note.folderId}
           isWindowOpen={isWindowOpen}
           isDark={isDark}
