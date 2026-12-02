@@ -86,28 +86,40 @@ function InlineEditor({ isDark }: { isDark: boolean }): JSX.Element | null {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, note?.content])
 
-  // 이미지 파일 드래그 앤 드롭 — ProseMirror가 drop을 stopPropagation하므로 capture 단계 등록
+  // 이미지 파일 드래그 앤 드롭
+  // window 캡처 단계에 등록해야 ProseMirror stopPropagation보다 먼저 실행되고,
+  // useEffect 실행 시 ref null 문제를 피할 수 있음
   useEffect(() => {
-    const el = editorAreaRef.current
-    if (!el || !editor) return
+    if (!editor) return
     const onDragOver = (e: DragEvent): void => {
-      if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.stopPropagation() }
+      if (!editorAreaRef.current?.contains(e.target as Node)) return
+      const types = e.dataTransfer?.types
+      if (types && (types.includes('Files') || types.includes('public.file-url'))) {
+        e.preventDefault()
+        e.stopPropagation()
+      }
     }
     const onDrop = async (e: DragEvent): Promise<void> => {
+      if (!editorAreaRef.current?.contains(e.target as Node)) return
       const file = e.dataTransfer?.files[0]
-      if (!file || !file.type.startsWith('image/')) return
+      if (!file) return
       e.preventDefault()
       e.stopPropagation()
-      const filePath = (file as { path?: string }).path ?? ''
-      if (!filePath) return
-      const src = await window.api.image.add(filePath)
+      const isImage = file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp|svg)$/i.test(file.name)
+      if (!isImage) return
+      const src = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(reader.result as string)
+        reader.onerror = reject
+        reader.readAsDataURL(file)
+      })
       editor.chain().focus().setImage({ src }).run()
     }
-    el.addEventListener('dragover', onDragOver, true)
-    el.addEventListener('drop', onDrop, true)
+    window.addEventListener('dragover', onDragOver, true)
+    window.addEventListener('drop', onDrop, true)
     return () => {
-      el.removeEventListener('dragover', onDragOver, true)
-      el.removeEventListener('drop', onDrop, true)
+      window.removeEventListener('dragover', onDragOver, true)
+      window.removeEventListener('drop', onDrop, true)
     }
   }, [editor])
 

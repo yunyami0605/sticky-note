@@ -40,6 +40,13 @@ function createMainWindow(): BrowserWindow {
     win.loadFile(path.join(__dirname, '../renderer/index.html'))
   }
 
+  // Prevent file drag-and-drop from navigating the window to a file:// URL
+  win.webContents.on('will-navigate', (e, url) => {
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      e.preventDefault()
+    }
+  })
+
   win.on('close', (e) => {
     e.preventDefault()
     win.hide()
@@ -97,6 +104,12 @@ function createNoteWindow(noteId: string): BrowserWindow {
 
   win.loadURL(url)
   noteWindows.set(noteId, win)
+
+  win.webContents.on('will-navigate', (e, navUrl) => {
+    if (!navUrl.startsWith('http://') && !navUrl.startsWith('https://')) {
+      e.preventDefault()
+    }
+  })
 
   // 연속 이벤트를 500ms 디바운스로 묶어 DB 쓰기 횟수 절감
   let moveTimer: ReturnType<typeof setTimeout> | null = null

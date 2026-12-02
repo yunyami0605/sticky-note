@@ -148,16 +148,25 @@ export function NoteEditor({ note, onNoteChange }: Props): JSX.Element {
     const el = editorAreaRef.current
     if (!el || !editor) return
     const onDragOver = (e: DragEvent): void => {
-      if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.stopPropagation() }
+      const types = e.dataTransfer?.types
+      if (types && (types.includes('Files') || types.includes('public.file-url'))) {
+        e.preventDefault()
+        e.stopPropagation()
+      }
     }
     const onDrop = async (e: DragEvent): Promise<void> => {
       const file = e.dataTransfer?.files[0]
-      if (!file || !file.type.startsWith('image/')) return
+      if (!file) return
       e.preventDefault()
       e.stopPropagation()
-      const filePath = (file as { path?: string }).path ?? ''
-      if (!filePath) return
-      const src = await window.api.image.add(filePath)
+      const isImage = file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp|svg)$/i.test(file.name)
+      if (!isImage) return
+      const src = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(reader.result as string)
+        reader.onerror = reject
+        reader.readAsDataURL(file)
+      })
       editor.chain().focus().setImage({ src }).run()
     }
     el.addEventListener('dragover', onDragOver, true)
