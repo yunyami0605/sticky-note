@@ -184,6 +184,8 @@ export const IPC = {
   IMAGE_ADD:             'image:add',
   IMAGE_DELETE:          'image:delete',
   IMAGE_OPEN_DIALOG:     'image:openDialog',
+  IMAGE_OPEN_PREVIEW:    'image:openPreview',
+  IMAGE_GET_PREVIEW_SRC: 'image:getPreviewSrc',
   TEMPLATE_GET_ALL:      'template:getAll',
   TEMPLATE_CREATE:       'template:create',
   TEMPLATE_DELETE:       'template:delete',

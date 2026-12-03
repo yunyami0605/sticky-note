@@ -23,6 +23,7 @@ export default defineConfig({
         input: {
           index: resolve('src/renderer/index.html'),
           note: resolve('src/renderer/note.html'),
+          imagePreview: resolve('src/renderer/imagePreview.html'),
         },
       },
     },

@@ -438,6 +438,40 @@ function registerIpcHandlers(): void {
     return filePaths[0] ?? null
   })
 
+  let previewSrc = ''
+  let previewWindow: BrowserWindow | null = null
+
+  ipcMain.handle(IPC.IMAGE_OPEN_PREVIEW, (_e, src: string) => {
+    if (previewWindow && !previewWindow.isDestroyed()) {
+      previewSrc = src
+      previewWindow.webContents.send(IPC.IMAGE_GET_PREVIEW_SRC, src)
+      previewWindow.focus()
+      return
+    }
+    previewSrc = src
+    previewWindow = new BrowserWindow({
+      width: 900,
+      height: 700,
+      minWidth: 300,
+      minHeight: 200,
+      title: '이미지 미리보기',
+      backgroundColor: '#111111',
+      webPreferences: {
+        preload: path.join(__dirname, '../preload/index.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    })
+    previewWindow.webContents.on('will-navigate', (e) => e.preventDefault())
+    const url = is.dev && process.env['ELECTRON_RENDERER_URL']
+      ? `${process.env['ELECTRON_RENDERER_URL']}/imagePreview.html`
+      : `file://${path.join(__dirname, '../renderer/imagePreview.html')}`
+    previewWindow.loadURL(url)
+    previewWindow.on('closed', () => { previewWindow = null })
+  })
+
+  ipcMain.handle(IPC.IMAGE_GET_PREVIEW_SRC, () => previewSrc)
+
   // ── 템플릿 ──────────────────────────────────────────────────
   ipcMain.handle(IPC.TEMPLATE_GET_ALL, () => getAllTemplates())
 

@@ -11,7 +11,7 @@ import { Highlight } from '@tiptap/extension-highlight'
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
 import { Details, DetailsContent, DetailsSummary } from '@tiptap/extension-details'
 import { common, createLowlight } from 'lowlight'
-import Image from '@tiptap/extension-image'
+import { CustomImage } from '../../extensions/ImageView'
 import { useTemplateStore } from '../../store/templateStore'
 import { useNoteStore } from '../../store/noteStore'
 import { useSettingsStore } from '../../store/settingsStore'
@@ -61,7 +61,7 @@ function InlineEditor({ isDark }: { isDark: boolean }): JSX.Element | null {
         onNavigate: (id) => { setSelectedId(id) },
       }),
       DragHandle,
-      Image.configure({ inline: false, allowBase64: true }),
+      CustomImage,
     ],
     content: note?.content ? JSON.parse(note.content) : '',
     onUpdate: ({ editor }) => {

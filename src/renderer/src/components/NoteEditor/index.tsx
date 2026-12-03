@@ -1,7 +1,7 @@
 import { useEffect, useRef, useCallback, useState, useLayoutEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { useEditor, EditorContent } from '@tiptap/react'
-import Image from '@tiptap/extension-image'
+import { CustomImage } from '../../extensions/ImageView'
 import StarterKit from '@tiptap/starter-kit'
 import TaskList from '@tiptap/extension-task-list'
 import TaskItem from '@tiptap/extension-task-item'
@@ -97,7 +97,7 @@ export function NoteEditor({ note, onNoteChange }: Props): JSX.Element {
         onNavigate: (id) => { window.api.note.openWindow(id) },
       }),
       DragHandle,
-      Image.configure({ inline: false, allowBase64: true }),
+      CustomImage,
     ],
     content: note.content ? JSON.parse(note.content) : '',
     onUpdate: ({ editor }) => {

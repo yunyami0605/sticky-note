@@ -90,6 +90,8 @@ const api = {
     add: (filePath: string): Promise<string> => ipcRenderer.invoke(IPC.IMAGE_ADD, filePath),
     delete: (absolutePath: string): Promise<void> => ipcRenderer.invoke(IPC.IMAGE_DELETE, absolutePath),
     openDialog: (): Promise<string | null> => ipcRenderer.invoke(IPC.IMAGE_OPEN_DIALOG),
+    openPreview: (src: string): Promise<void> => ipcRenderer.invoke(IPC.IMAGE_OPEN_PREVIEW, src),
+    getPreviewSrc: (): Promise<string> => ipcRenderer.invoke(IPC.IMAGE_GET_PREVIEW_SRC),
   },
   template: {
     getAll: (): Promise<Template[]> => ipcRenderer.invoke(IPC.TEMPLATE_GET_ALL),
